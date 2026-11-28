@@ -84,7 +84,19 @@
     const START_LIVES = 3, MAX_LIVES = 5;
     const ORE_POINTS = 10, COMBO_WINDOW = 180, MAX_COMBO = 5;
     const TIME_BONUS_PER_SECOND = 5, LEVEL_BONUS = 500;
-    const STAR_FAST = 2 / 3;   // finish within this share of a system's time for three stars, within the time for two; the clock runs on past it for one
+    const STAR_FAST = 2 / 3;   // a custom system, or one with no measured time: three stars within this share of its time
+    const STAR_TIMES = {   // seconds for three stars, per system: the ace ghost's median time x 1.4 (dist/video/tools/bench.js, 2026-11-28), under 85% of the time
+      "FIRST ORBIT": 35, "NEIGHBOURS": 80, "CLOSE QUARTERS": 135, "GRAND TOUR": 190, "THE BELT": 200, "SUN GRAZER": 175, "DEEP SPACE": 715,
+      "CRIMSON": 200, "TWIN BELTS": 285, "AZURE GIANT": 345, "RETROGRADE": 180, "DRY RUN": 360, "BLACKOUT": 280, "GAUNTLET": 540, "HOMEWORLDS": 175,
+      "ARCHIPELAGO": 270, "SPRINT": 40, "NIGHTFALL": 155, "EXPANSE": 690, "SWARM": 280, "BONANZA": 310, "OMEGA": 765, "SABLE": 200, "TWO-STEP": 250,
+      "CINDERS": 285, "TRIPLE THREAT": 310, "KILN": 335, "QUARTET": 340, "WRONG WAY": 275, "RELAY": 370, "DARK LANTERN": 285, "HALF DOZEN": 360,
+      "CROSSFIRE": 360, "PROSPECT ROW": 370, "SOLAR FORGE": 310, "SCRAMBLE": 345, "GHOST LIGHT": 315, "SIX PACK": 400, "LONG HAUL": 365,
+      "VETERANS": 335, "EMPTY TANKS": 230, "GRAVEL": 425, "GIANT'S YARD": 385, "BLIND RACE": 310, "CAROUSEL": 290, "PILE-ON": 460, "ACE HIGH": 175,
+      "FRONTIER'S END": 590, "ABYSS": 335, "DUST STORM": 280, "WOLF PACK": 360, "RETRO RACE": 335, "STARVED": 480, "ACES": 245, "NEEDLE'S EYE": 410,
+      "WHITEOUT": 415, "SILENT RUNNING": 370, "BLUE RUIN": 410, "STAMPEDE": 545, "EMBER FIELD": 230, "HEAVYWEIGHT": 510, "DEAD RECKONING": 440,
+      "FULL HOUSE": 565, "DASH": 120, "GRINDSTONE": 410, "SUNDIVER": 460, "FIVE ACES": 460, "THE LONG DARK": 465, "HORNETS": 360, "VOID RACE": 540,
+      "ALL COMERS": 640, "EVENT HORIZON": 740,
+    };
     const COLLECT_RADIUS_SQ = 16;
     const DEFAULT_STAR = { radius: 30, color: '#fde047', mass: 1000000, luminosity: 1, heatRadius: 120 };   // a level's star: {...} overrides these
     const NEAR_ZOOM = 4, FAR_ZOOM = 1;
@@ -163,7 +175,7 @@
         brief: 'Strip-mine the whole system: collect 40 ore.',
         hint: 'A long haul through five worlds. Pace yourself.',
         notes: ['Far from the sun your solar panels are weak. Budget fuel for recharging, or fly by eye.'],
-        goal: { type: 'ore', count: 40 }, time: 720,
+        goal: { type: 'ore', count: 40 }, time: 840,
         planets: [
           { name: 'Terra', radius: 8, distance: 800, color: '#3b82f6', home: true, ore: 8, fuel: 10 },
           { name: 'Ember', radius: 5, distance: 270, color: '#a3a3a3', ore: 10, fuel: 4, startAngle: 2.5 },
@@ -233,7 +245,7 @@
         star: { name: 'Furnace', radius: 40, color: '#fb923c', mass: 1600000, luminosity: 1.6, heatRadius: 200 },
         brief: 'A dense belt, a scorching star, and 30 ore to haul.',
         hint: 'The inner world skims the heat zone. Mine fast and get out.',
-        goal: { type: 'ore', count: 30 }, time: 540,
+        goal: { type: 'ore', count: 30 }, time: 630,
         planets: [
           { name: 'Forge', radius: 8, distance: 950, color: '#f97316', home: true, ore: 10, fuel: 10 },
           { name: 'Scorch', radius: 5, distance: 380, color: '#fde68a', ore: 12, fuel: 4, startAngle: 1.8 },
@@ -284,7 +296,7 @@
         star: { name: 'Pallid', radius: 28, color: '#fef3c7', mass: 1100000, luminosity: 0.8, heatRadius: 130 },
         brief: 'Worlds flung far apart. Collect 30 ore across the long transits.',
         hint: 'Sunlight fades with distance. Recharge before you head for the rim.',
-        goal: { type: 'ore', count: 30 }, time: 720,
+        goal: { type: 'ore', count: 30 }, time: 810,
         planets: [
           { name: 'Haven', radius: 8, distance: 900, color: '#3b82f6', home: true, ore: 8, fuel: 10 },
           { name: 'Drift', radius: 6, distance: 1700, color: '#fb923c', ore: 10, fuel: 6, startAngle: 1.2 },
@@ -451,7 +463,7 @@
     try { guide.seen = localStorage.getItem('orbitalBatteryGuide') === '1'; } catch (e) {}
     let levelStars = {};                                                            // best star rating per level index
     try { levelStars = JSON.parse(localStorage.getItem('orbitalStars')) || {}; } catch (e) {}
-    function starTime(L, n) { return n === 3 ? Math.round(L.time * STAR_FAST / 5) * 5 : L.time; }   // the time to beat for n stars
+    function starTime(L, n) { if (n !== 3) return L.time; const m = STAR_TIMES[L.name]; return Math.min(m || Math.round(L.time * STAR_FAST / 5) * 5, Math.round(L.time * 0.85 / 5) * 5); }   // the time to beat for n stars
     function timeUsed() { return game.level ? game.level.time - game.timeLeft + game.overtime : 0; }
     function starsNow() { return !game.level ? 0 : game.timeLeft <= 0 ? 1 : timeUsed() <= starTime(game.level, 3) ? 3 : 2; }   // what finishing right now would earn
     function totalStars() { let n = 0; for (const k in levelStars) n += levelStars[k]; return n; }
@@ -1642,12 +1654,12 @@
       sector('TWO-STEP', { delay: 20, planets: 5, size: 1, star: 2, rivals: 2, skill: 0, seed: 1102, theme: 'drive',
         brief: 'Two rookie prospectors want the same ore you do. Out-mine both.', hint: 'Rookies fly slow and dawdle over every find. Take the inner belts before they wake up.',
         notes: ['Rivals start on the worlds farthest from yours.', RACE_NOTE] }),
-      sector('CINDERS', { planets: 6, size: 0, star: 0, seed: 1103, theme: 'dusk', quota: 0.55,
+      sector('CINDERS', { time: 330, planets: 6, size: 0, star: 0, seed: 1103, theme: 'dusk', quota: 0.55,
         brief: 'Six worlds huddled round a dim red dwarf. Collect the quota.', hint: 'A red dwarf gives almost no solar power. Burn fuel to recharge, or fly dark.',
         notes: ['RED DWARF: weak gravity, slow orbits, feeble sunlight. Planets this close pull on each other: idle orbits decay.'] }),
       sector('TRIPLE THREAT', { delay: 30, planets: 7, size: 1, star: 1, rivals: 3, skill: 0, seed: 1104, theme: 'drive',
         brief: 'Three rookies, seven worlds. Finish with the most ore.', hint: 'With three ships against you the ore goes fast. Keep moving between worlds.' }),
-      sector('KILN', { planets: 5, size: 2, star: 4, belts: 1, seed: 1105, theme: 'heat', quota: 0.6,
+      sector('KILN', { time: 390, planets: 5, size: 2, star: 4, belts: 1, seed: 1105, theme: 'heat', quota: 0.6,
         brief: 'A blue giant and a belt of rock between its worlds. Collect the quota.', hint: 'The heat zone is enormous and orbits are fast. Solar power is never a problem here.',
         notes: ['BLUE GIANT: huge gravity, a vast heat zone, and solar panels that charge in seconds.'] }),
       sector('QUARTET', { delay: 40, planets: 8, size: 1, star: 2, rivals: 4, skill: 0, seed: 1106, theme: 'drive',
@@ -1710,7 +1722,7 @@
         brief: 'A red dwarf and no fuel depots. Collect the quota on what you carry.', hint: 'No sunlight to speak of and no fuel to burn into charge. Fly dark and fly careful.' }),
       sector('ACES', { delay: 90, planets: 6, size: 1, star: 2, rivals: 2, skill: 3, seed: 1206, theme: 'tense',
         brief: 'Two aces. Out-mine both of them.', hint: 'Two perfect pilots split the system between them. Take the middle.' }),
-      sector('NEEDLE\'S EYE', { planets: 8, size: 1, star: 5, belts: 2, time: 420, seed: 1207, theme: 'storm', quota: 0.55,
+      sector('NEEDLE\'S EYE', { planets: 8, size: 1, star: 5, belts: 2, time: 480, seed: 1207, theme: 'storm', quota: 0.55,
         brief: 'Eight worlds round a white dwarf, with two belts threaded between them.', hint: 'Fast orbits and rocks in the gaps. Thread the belts where they thin out.' }),
       sector('WHITEOUT', { delay: 90, planets: 8, size: 2, star: 3, rivals: 4, skill: 2, belts: 1, seed: 1208, theme: 'epic',
         brief: 'Four veterans under a white star, with a belt in the way.', hint: 'Fast transfers, hard captures, quick rivals. Use the boosters.' }),
@@ -1732,7 +1744,7 @@
         brief: 'Three worlds and two minutes. Collect three quarters of the ore.', hint: 'No time to coast. Boost between worlds and sweep both belts at each.' }),
       sector('GRINDSTONE', { delay: 90, planets: 9, size: 1, star: 2, rivals: 3, skill: 2, belts: 3, seed: 1217, theme: 'tense',
         brief: 'Three belts, three veterans, nine worlds.', hint: 'The rivals thread the rocks without a scratch. Cross where the belts thin.' }),
-      sector('SUNDIVER', { planets: 6, size: 0, star: 4, nav: 2, time: 360, seed: 1218, theme: 'heat', quota: 0.6,
+      sector('SUNDIVER', { planets: 6, size: 0, star: 4, nav: 2, time: 540, seed: 1218, theme: 'heat', quota: 0.6,
         brief: 'Six worlds skirting a blue giant\'s heat zone, and no nav AI.', hint: 'One wrong burn and you fall into the fire. Keep every orbit tidy.' }),
       sector('FIVE ACES', { delay: 150, planets: 9, size: 1, star: 2, rivals: 5, skill: 3, seed: 1219, theme: 'tense',
         brief: 'Five aces. Out-mine every one of them.', hint: 'They split the system five ways. Be the sixth, and the quickest.' }),
