@@ -361,6 +361,8 @@ const OrbitalAudio = (() => {
     levelComplete() { jingle([72, 76, 79, 84, 79, 84, 88], 0.1, 'square', 0.14); },
     gameOver()      { jingle([64, 60, 57, 52], 0.28, 'triangle', 0.18); },
     win()           { jingle([67, 72, 76, 79, 84, 79, 84, 88, 91, 96], 0.12, 'square', 0.14); },
+    starDown()      { jingle([67, 64], 0.14, 'triangle', 0.12); },   // the three-star time has passed
+    timeUp()        { jingle([64, 60, 57], 0.2, 'triangle', 0.16); },   // the time ran out: one star from here, the level goes on
   };
 
   function setThrust(on) {
