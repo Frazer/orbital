@@ -447,6 +447,8 @@
     let highScore = parseInt(localStorage.getItem('orbitalHighScore')) || 0;
     let maxLevelReached = parseInt(localStorage.getItem('orbitalMaxLevel')) || 0;   // index of the furthest level unlocked
     let cleared = parseInt(localStorage.getItem('orbitalCleared')) || 0;            // number of levels completed
+    const guide = { on: false, ask: false, step: 0, seen: false };                  // the battery walkthrough, shown once before the first battery system (offered, when that system was passed before it existed)
+    try { guide.seen = localStorage.getItem('orbitalBatteryGuide') === '1'; } catch (e) {}
     let levelStars = {};                                                            // best star rating per level index
     try { levelStars = JSON.parse(localStorage.getItem('orbitalStars')) || {}; } catch (e) {}
     function starTime(L, n) { return n === 3 ? Math.round(L.time * STAR_FAST / 5) * 5 : L.time; }   // the time to beat for n stars
@@ -1265,6 +1267,11 @@
     }
 
     function beginPlay() {
+      if (game.state === GAME_STATE.LEVEL_INTRO && game.level.battery && !guide.seen && !guide.on && !guide.ask && !online()) {   // first battery system: the walkthrough comes first (not online, where the other pilot would be left waiting)
+        if (cleared > LEVELS.findIndex(L => L.battery)) { guide.ask = true; OrbitalAudio.sfx.select(); }   // already past it: offer the walkthrough instead of imposing it
+        else guideStart();
+        return;
+      }
       game.state = GAME_STATE.PLAYING; game.stateTimer = 0;
       keys[' '] = false;
       cgPlay(true);
@@ -1300,7 +1307,7 @@
       if (ores.length === 0) { raceFinish(); return true; }
       return false;
     }
-    function raceFinish() {   // no ore left, or time up: whoever holds most wins; a tie goes to the rival, and between players it is a draw
+    function raceFinish() {   // no ore left, or time up: whoever holds most wins (at time up, for one star); a tie goes to the rival, and between players it is a draw
       const lead = leadingRival(), order = players.slice().sort((a, b) => b.ore - a.ore), top = order[0];
       if (lead && lead.ore >= top.ore) endGame(lead.ore === top.ore ? `Tied with ${lead.name}` : `Out-mined by ${lead.name}`);
       else completeLevel(order.length > 1 && order[1].ore === top.ore ? null : top);
@@ -1760,7 +1767,11 @@
       const hot = game.timeLeft < 30;
       if (hot !== game.hot) { game.hot = hot; OrbitalAudio.setIntensity(hot ? 1 : 0); }
       if (game.starNote === 3 && timeUsed() > starTime(game.level, 3)) { game.starNote = 2; starNote('TWO STARS NOW'); OrbitalAudio.sfx.starDown(); }
-      if (game.timeLeft <= 0) { game.timeLeft = 0; game.starNote = 1; starNote('TIME UP  ·  ONE STAR'); OrbitalAudio.sfx.timeUp(); }
+      if (game.timeLeft <= 0) {
+        game.timeLeft = 0; game.starNote = 1;
+        if (game.level.goal.type === 'race') { raceFinish(); return; }   // a race is as long as its clock: the leader wins at 0:00 (one star), otherwise it could stall on ore nobody reaches
+        starNote('TIME UP  ·  ONE STAR'); OrbitalAudio.sfx.timeUp();
+      }
     }
     function starNote(text) { for (const P of players) if (!P.ship.dead && !P.out) popup(P.ship.x, P.ship.y - 16, text, '#facc15', 13); }
     function updateCombo() {
@@ -1779,8 +1790,8 @@
       let turn = (down(K.right) ? 1 : 0) - (down(K.left) ? 1 : 0);
       let up = down(K.up);
       if (joy.id !== null && me === localPlayer()) {   // the touch stick: sideways turns in proportion to the push, forward thrusts
-        const t = joy.dx / 0.6;
-        if (Math.abs(t) > 0.15) turn = clamp(t, -1, 1);
+        const t = joyTurn(joy.dx);
+        if (t) turn = t;
         if (joy.dy < -0.35) up = true;
       }
       if (me.pad) { if (me.pad.turn) turn = me.pad.turn; if (me.pad.up) up = true; }   // a controller
@@ -1888,8 +1899,11 @@
           return !!b;
         }
         if (S === GAME_STATE.LEVEL_INTRO) {
+          if (guide.on) { guidePress(x, y); return true; }
+          if (guide.ask) { if (hit(askButtons.yes, x, y)) guideStart(); else if (hit(askButtons.no, x, y)) guideDecline(); return true; }
           if (hit(introButton, x, y) || buttonAt(x, y)) { if (!isGuest()) beginPlay(); return true; }
           if (hit(introBack, x, y)) { introBack.press(); return true; }
+          if (introGuide.w && hit(introGuide, x, y)) { introGuide.press(); return true; }
           return false;
         }
         if (S === GAME_STATE.LOBBY) { const b = lobbyButtonAt(x, y); if (b) { if (fromTouch && b.late) lateTouch = b; else b.press(); } return true; }
@@ -2034,8 +2048,16 @@
           else if (['ArrowRight', 'd', 'D'].includes(k)) customChange(1);
           else if (k === 'r' || k === 'R') customShuffle();
           else if (k === 'Escape') openMap(maxLevelReached);
+        } else if (S === GAME_STATE.LEVEL_INTRO && guide.ask) {   // the offer of the walkthrough
+          if (confirm || k === 'y' || k === 'Y') guideStart();
+          else if (k === 'Escape' || k === 'n' || k === 'N') guideDecline();
+        } else if (S === GAME_STATE.LEVEL_INTRO && guide.on) {   // the battery walkthrough
+          if (confirm || k === 'ArrowRight') guideNext();
+          else if (k === 'ArrowLeft' || k === 'Backspace') guideBack();
+          else if (k === 'Escape') guideEnd();
         } else if (S === GAME_STATE.LEVEL_INTRO) {   // only a deliberate launch starts the clock
           if (confirm) beginPlay();
+          else if ((k === 'b' || k === 'B') && game.level.battery && !online()) guideStart();
           else if (k === 'Escape') { if (game.levelIndex < 0) openCustom(); else openMap(game.levelIndex); }
         } else if (S === GAME_STATE.PLAYING) {
           if (k === 'x' || k === 'X') endGame('Run abandoned');
@@ -2378,7 +2400,17 @@
     // Phones and tablets get a joystick under the left thumb (push forward to thrust, sideways to turn, in proportion)
     // and the console under the right thumb; the booster stays a button. Small chips stand in for the M, F and X keys.
     let touchUI = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches) || navigator.maxTouchPoints > 0;   // phones and tablets; a touch switches it on, a real key press off
-    const JOY_R = 56, JOY_KNOB = 22;
+    const JOY_R = 56, JOY_KNOB = 22, JOY_DEAD = 0.1, JOY_CURVE = 1.5;   // the stick turns in proportion to the push past the dead zone, eased so small pushes turn gently; full rate only at full push
+    function joyTurn(dx) { const a = Math.abs(dx); return a <= JOY_DEAD ? 0 : Math.sign(dx) * Math.min(1, (a - JOY_DEAD) / (1 - JOY_DEAD)) ** JOY_CURVE; }
+    function joyPush(turn) { return turn === 0 ? 0 : Math.sign(turn) * (JOY_DEAD + (1 - JOY_DEAD) * Math.abs(turn) ** (1 / JOY_CURVE)); }   // the push that gives this turn
+    function joyOrbitTurn() {   // the turn that keeps the ship swinging round with its orbit: the planet's angular rate as a share of the turn rate; null away from planets
+      const b = dominantBody();
+      if (!b || b === sun || rocket.dead) return null;
+      const rx = rocket.x - b.x, ry = rocket.y - b.y, r2 = rx * rx + ry * ry;
+      if (r2 < 1) return null;
+      const w = (rx * (rocket.vy - b.vy) - ry * (rocket.vx - b.vx)) / r2 * TIME_SCALE;   // radians per tick about the planet (the world advances TIME_SCALE per tick)
+      return clamp(w / rocket.rotationSpeed, -1, 1);
+    }
     const joy = { id: null, dx: 0, dy: 0 };   // the finger on the stick, and the knob's offset as a fraction of JOY_R
     const touchButtons = new Map();            // touch identifier -> the button that finger is holding
     let lateTouch = null;                      // a lobby button that presses when the finger lifts (copying needs a completed tap)
@@ -2401,6 +2433,14 @@
       ctx.beginPath(); ctx.moveTo(c.x, c.y - JOY_R + 7); ctx.lineTo(c.x - 6, c.y - JOY_R + 17); ctx.lineTo(c.x + 6, c.y - JOY_R + 17); ctx.closePath(); ctx.fill();
       ctx.fillStyle = active ? 'rgba(79,195,247,0.7)' : 'rgba(255,255,255,0.3)';
       ctx.beginPath(); ctx.arc(c.x + joy.dx * JOY_R, c.y + joy.dy * JOY_R, JOY_KNOB, 0, Math.PI * 2); ctx.fill();
+      const ot = joyOrbitTurn();
+      if (ot !== null) {   // the orbit dot, drawn over the knob: push the stick to here and the ship turns as fast as it swings round the planet
+        const x = c.x + joyPush(ot) * JOY_R, locked = active && Math.abs(joy.dx - joyPush(ot)) < 0.08;
+        ctx.strokeStyle = 'rgba(250,204,21,0.45)'; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+        ctx.beginPath(); ctx.moveTo(x, c.y - JOY_R * 0.75); ctx.lineTo(x, c.y + JOY_R * 0.75); ctx.stroke(); ctx.setLineDash([]);
+        ctx.shadowColor = '#facc15'; ctx.shadowBlur = locked ? 14 : 8; ctx.fillStyle = locked ? '#fde047' : 'rgba(250,204,21,0.9)';
+        ctx.beginPath(); ctx.arc(x, c.y, locked ? 6 : 4.5, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+      }
       ctx.restore();
     }
     const hudLinks = [   // tappable stand-ins for the M, F and X keys, drawn as chips under the objective
@@ -2829,7 +2869,7 @@
     function netGuestInput() {   // the guest's controls, sent every other tick
       const K = me.keys, I = net.input;
       let t = (down(K.right) ? 1 : 0) - (down(K.left) ? 1 : 0), u = down(K.up) ? 1 : 0;
-      if (joy.id !== null) { const j = joy.dx / 0.6; if (Math.abs(j) > 0.15) t = clamp(j, -1, 1); if (joy.dy < -0.35) u = 1; }
+      if (joy.id !== null) { const j = joyTurn(joy.dx); if (j) t = j; if (joy.dy < -0.35) u = 1; }
       if (me.pad) { if (me.pad.turn) t = me.pad.turn; if (me.pad.up) u = 1; }
       I.s = game.ticks; I.t = r2(t); I.u = u; I.b = down(K.boost) || ui.boost || (me.pad && me.pad.boost) ? 1 : 0; I.c = down(K.charge) || ui.charge || (me.pad && me.pad.charge) ? 1 : 0; I.n = net.navToggles;
       if (game.ticks % 2 === 0) netSend({ k: 'i', s: I.s, t: I.t, u: I.u, b: I.b, c: I.c, n: I.n });
@@ -3131,6 +3171,151 @@
       ctx.restore();
     }
     const introBack = { x: 0, y: 0, w: 0, h: 0, press() { if (game.levelIndex < 0) openCustom(); else openMap(game.levelIndex); } };   // the way back from the intro card
+    const introGuide = { x: 0, y: 0, w: 0, h: 0, press() { guideStart(); } };   // replays the battery walkthrough from a battery system's intro card
+    // ---------- The battery walkthrough ----------
+    // Four steps over the live field, before the first battery system: the nav line, the battery gauge, sunlight, the
+    // recharge button. Each step cuts a spotlight out of the dimmed screen around what it talks about, outlines it with an
+    // animated electric line and points an arrow at it from the text.
+    const GUIDE_STEPS = 4;
+    const guideButtons = { next: { x: 0, y: 0, w: 0, h: 0 }, skip: { x: 0, y: 0, w: 0, h: 0 }, back: { x: 0, y: 0, w: 0, h: 0 } };
+    function guideStart() { guide.on = true; guide.ask = false; guide.step = 0; OrbitalAudio.sfx.select(); }
+    function guideDecline() { guide.ask = false; guideEnd(); }   // no thanks: remembered, and the level starts
+    const askButtons = { yes: { x: 0, y: 0, w: 170, h: 36, label: 'SHOW ME', key: 'SPACE', color: '#4fc3f7', active: () => false, enabled: () => true }, no: { x: 0, y: 0, w: 170, h: 36, label: 'NO THANKS', key: 'ESC', color: '#cbd5e1', active: () => false, enabled: () => true } };
+    function drawGuideAsk() {   // a short offer over the dimmed field
+      const short = H < 520, pw = Math.min(600, W - 32), ph = short ? 130 : 160, px = W / 2 - pw / 2, py = H / 2 - ph / 2;
+      overlay(0.6);
+      ctx.save();
+      roundRectPath(px, py, pw, ph, 14); ctx.fillStyle = 'rgba(4,8,22,0.94)'; ctx.fill(); ctx.strokeStyle = 'rgba(125,211,252,0.6)'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+      ctx.fillStyle = '#facc15'; ctx.font = `bold ${short ? 18 : 22}px SpaceFont, Arial`; ctx.fillText('BATTERY AND NAV AI', W / 2, py + (short ? 24 : 30));
+      ctx.fillStyle = 'white'; ctx.font = `${short ? 12 : 14}px monospace`;
+      ctx.fillText('You have flown past this system before. Want the battery and nav AI explained?', W / 2, py + (short ? 50 : 62));
+      ctx.fillText('Four short steps over the field, then you launch.', W / 2, py + (short ? 68 : 84));
+      const y = py + ph - (short ? 50 : 56), yes = askButtons.yes, no = askButtons.no;
+      yes.key = touchUI ? '' : 'SPACE'; no.key = touchUI ? '' : 'ESC';
+      yes.x = W / 2 - yes.w - 8; yes.y = y; no.x = W / 2 + 8; no.y = y;
+      drawButton(yes); drawButton(no);
+      ctx.restore();
+    }
+    function guideNext() { if (++guide.step >= GUIDE_STEPS) guideEnd(); else OrbitalAudio.sfx.select(); }
+    function guideBack() { if (guide.step > 0) { guide.step--; OrbitalAudio.sfx.select(); } }
+    function guideEnd() {   // seen (or skipped): launch
+      guide.on = false; guide.seen = true;
+      try { localStorage.setItem('orbitalBatteryGuide', '1'); } catch (e) {}
+      beginPlay();
+    }
+    function guidePress(x, y) {   // a click or tap while the walkthrough is up
+      if (hit(guideButtons.skip, x, y)) guideEnd();
+      else if (hit(guideButtons.back, x, y) && guide.step > 0) guideBack();
+      else guideNext();   // NEXT, or anywhere else
+    }
+    function guideTargets() {   // where each step's subject sits on screen, in the first player's view
+      const P = players[0]; usePlayer(P);
+      let out = null;
+      withView(P, () => {
+        layoutButtons();
+        const ox = VX + W / 2 + camera.offsetX, oy = H / 2 + camera.offsetY, sc = camera.scale;
+        const toScreen = (wx, wy) => [ox + wx * sc, oy + wy * sc];
+        const nav = buttons.find(b => b.id === 'nav'), charge = buttons.find(b => b.id === 'charge');
+        const box = (x, y, w, h) => ({ x: x + VX, y, w, h });
+        const gauge = touchUI ? box(nav.x - 12 - 150 - 8, nav.y + 1, 150 + 16, 36) : box(nav.x - 8, nav.y - 38, nav.w + 16, 36);   // the battery readout and bar
+        const union = (a, b) => { const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y); return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y }; };
+        const navBox = box(nav.x - 6, nav.y - 6, nav.w + 12, nav.h + 12), chargeBox = box(charge.x - 6, charge.y - 6, charge.w + 12, charge.h + 12);
+        const chargeAll = touchUI ? chargeBox : union(chargeBox, box(charge.x - 8, charge.y - 38, charge.w + 16, 30));   // with its HOLD hint above
+        // the nav line in screen space
+        const pts = [], pp = prediction.pts, fx = prediction.frame ? prediction.frame.x : 0, fy = prediction.frame ? prediction.frame.y : 0;
+        for (let i = 0; i < pp.length; i += 2) { const [x, y] = toScreen(fx + pp[i], fy + pp[i + 1]); if (x >= VX - 50 && x <= VX + W + 50 && y >= -50 && y <= H + 50) pts.push(x, y); else if (pts.length) break; }
+        const [sx, sy] = toScreen(sun.x, sun.y), sr = sun.radius * sc, sunOn = sx > VX + sr + 20 && sx < VX + W - sr - 20 && sy > sr + 60 && sy < H - sr - 90;
+        const [rx, ry] = toScreen(rocket.x, rocket.y);
+        out = { pts, gauge: union(gauge, navBox), gaugeOnly: gauge, sun: sunOn ? { x: sx - sr - 24, y: sy - sr - 24, w: sr * 2 + 48, h: sr * 2 + 48 } : null, sunAt: [sx, sy], rocket: [rx, ry], charge: chargeAll, navKey: nav.key, chargeKey: charge.key, view: { x: VX, w: W } };
+      });
+      usePlayer(localPlayer());
+      return out;
+    }
+    function electricRect(r, t, radius = 12) {   // a glowing outline with dashes racing round it
+      ctx.save();
+      ctx.shadowColor = '#38bdf8'; ctx.shadowBlur = 18; ctx.lineWidth = 2.5; ctx.strokeStyle = '#7dd3fc';
+      ctx.setLineDash([14, 10]); ctx.lineDashOffset = -t * 1.5;
+      roundRectPath(r.x, r.y, r.w, r.h, radius); ctx.stroke();
+      ctx.setLineDash([]); ctx.shadowBlur = 0; ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(125,211,252,0.5)';
+      roundRectPath(r.x, r.y, r.w, r.h, radius); ctx.stroke();
+      ctx.restore();
+    }
+    function electricArrow(x0, y0, x1, y1, t) {   // from the text to the subject, glowing, with sparks running along it
+      const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+      ctx.save();
+      ctx.shadowColor = '#38bdf8'; ctx.shadowBlur = 14; ctx.strokeStyle = '#7dd3fc'; ctx.fillStyle = '#7dd3fc'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 - ux * 10, y1 - uy * 10); ctx.stroke();
+      ctx.setLineDash([3, 17]); ctx.lineDashOffset = -t * 3; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 - ux * 10, y1 - uy * 10); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x1 - ux * 16 - uy * 8, y1 - uy * 16 + ux * 8); ctx.lineTo(x1 - ux * 16 + uy * 8, y1 - uy * 16 - ux * 8); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+    function drawGuide() {
+      const t = game.stateTimer, T = guideTargets(), short = H < 520, step = guide.step;
+      const nav = touchUI ? 'Tap NAV AI' : `Press ${T.navKey}`, charge = touchUI ? 'hold RECHARGE' : `hold ${T.chargeKey}`;
+      const steps = [
+        { title: 'YOUR NAV AI', lines: ['The dotted line is your nav AI: it shows where gravity will carry you next,', 'and turns red when an impact is ahead. From this system on, it runs on battery.'] },
+        { title: 'THE BATTERY', lines: [`While the nav AI is on it drains ${NAV_DRAIN}% a second. The gauge shows the charge and the rate.`, `${nav} to switch it off while you coast, and on again when you need to see ahead.`] },
+        { title: 'SUNLIGHT RECHARGES IT', lines: ['Solar panels charge the battery, fastest close to the sun and barely at all far out.', T.sun ? 'The little sun by the gauge shows how much light you are getting right now.' : 'The sun is off screen here; the little sun by the gauge shows how much light reaches you.'] },
+        { title: 'OR BURN FUEL', lines: [`In a pinch, ${charge} to turn fuel into charge: ${CHARGE_FUEL_COST} fuel per 1%, ${CHARGE_RATE}% a second.`, 'Fuel is precious, so top up in sunlight when you can. Nav off to coast, nav on near rocks.'] },
+      ][step];
+      // the spotlight: everything dims except the subject
+      let spot = step === 1 ? T.gauge : step === 2 ? (T.sun || T.gaugeOnly) : step === 3 ? T.charge : null;
+      if (step === 0 && T.pts.length >= 4) { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < T.pts.length; i += 2) { x0 = Math.min(x0, T.pts[i]); x1 = Math.max(x1, T.pts[i]); y0 = Math.min(y0, T.pts[i + 1]); y1 = Math.max(y1, T.pts[i + 1]); } spot = { x: x0 - 24, y: y0 - 24, w: x1 - x0 + 48, h: y1 - y0 + 48 }; }
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.beginPath(); ctx.rect(0, 0, W, H);
+      if (spot) roundRectPath(spot.x, spot.y, spot.w, spot.h, 14);
+      ctx.fill('evenodd');
+      ctx.restore();
+      if (spot) electricRect(spot, t, 14);
+      if (step === 0 && T.pts.length >= 4) {   // the nav line itself, lit up
+        ctx.save(); ctx.shadowColor = '#38bdf8'; ctx.shadowBlur = 16; ctx.strokeStyle = '#bae6fd'; ctx.lineWidth = 3; ctx.setLineDash([8, 6]); ctx.lineDashOffset = -t * 2;
+        ctx.beginPath(); ctx.moveTo(T.pts[0], T.pts[1]); for (let i = 2; i < T.pts.length; i += 2) ctx.lineTo(T.pts[i], T.pts[i + 1]); ctx.stroke(); ctx.restore();
+      }
+      if (step === 2) {   // light from the sun to the panels
+        const [sx, sy] = T.sunAt, [rx, ry] = T.rocket;
+        ctx.save(); ctx.shadowColor = '#fde047'; ctx.shadowBlur = 16; ctx.strokeStyle = 'rgba(253,224,71,0.9)'; ctx.lineWidth = 2; ctx.setLineDash([6, 14]); ctx.lineDashOffset = -t * 3;
+        for (let k = -1; k <= 1; k++) { const a = Math.atan2(ry - sy, rx - sx) + k * 0.06; const far = 4000; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.cos(a) * far, sy + Math.sin(a) * far); ctx.stroke(); }
+        ctx.restore();
+        ctx.save(); ctx.shadowColor = '#fde047'; ctx.shadowBlur = 20; ctx.strokeStyle = '#fde047'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(rx, ry, 18 + 3 * Math.sin(t * 0.15), 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+      }
+      // the text panel, away from the subject
+      const pw = Math.min(680, W - 32), ph = short ? 118 : 150;
+      const subjectY = spot ? spot.y + spot.h / 2 : H / 2;
+      const py = subjectY > H / 2 ? (short ? 44 : 76) : H - ph - (short ? 70 : 100);
+      const px = W / 2 - pw / 2;
+      ctx.save();
+      roundRectPath(px, py, pw, ph, 14); ctx.fillStyle = 'rgba(4,8,22,0.94)'; ctx.fill(); ctx.strokeStyle = 'rgba(125,211,252,0.6)'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+      ctx.fillStyle = '#facc15'; ctx.font = `bold ${short ? 18 : 22}px SpaceFont, Arial`; ctx.fillText(steps.title, px + 22, py + (short ? 22 : 28));
+      ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.font = '12px monospace'; ctx.textAlign = 'right'; ctx.fillText(`STEP ${step + 1} OF ${GUIDE_STEPS}`, px + pw - 22, py + (short ? 22 : 28));
+      ctx.textAlign = 'left'; ctx.fillStyle = 'white'; ctx.font = `${short ? 12 : 14}px monospace`;
+      steps.lines.forEach((l, i) => ctx.fillText(l, px + 22, py + (short ? 46 : 58) + i * (short ? 17 : 21)));
+      // NEXT / LAUNCH, BACK, SKIP
+      const n = guideButtons.next, b = guideButtons.back, k = guideButtons.skip, by = py + ph - (short ? 34 : 44);
+      Object.assign(n, { x: px + pw - 22 - 150, y: by, w: 150, h: short ? 26 : 32, label: step === GUIDE_STEPS - 1 ? 'LAUNCH' : 'NEXT', key: touchUI ? '' : 'SPACE', color: '#4fc3f7', active: () => false, enabled: () => true });
+      drawButton(n);
+      ctx.font = '12px monospace'; ctx.textBaseline = 'middle';
+      const skipText = touchUI ? 'SKIP' : 'ESC  skip', backText = touchUI ? '‹ BACK' : '←  back';
+      Object.assign(k, { w: ctx.measureText(skipText).width + 20, h: 24 }); k.x = px + 22; k.y = by + (n.h - k.h) / 2;
+      Object.assign(b, { w: ctx.measureText(backText).width + 20, h: 24 }); b.x = k.x + k.w + 10; b.y = k.y;
+      for (const [c, txt, show] of [[k, skipText, true], [b, backText, step > 0]]) {
+        if (!show) continue;
+        if (touchUI) { roundRectPath(c.x, c.y, c.w, c.h, 6); ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1; ctx.stroke(); }
+        ctx.fillStyle = touchUI ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.5)'; ctx.textAlign = 'left'; ctx.fillText(txt, c.x + 10, c.y + c.h / 2 + 1);
+      }
+      if (step === 0) b.w = 0;   // nothing to go back to
+      ctx.restore();
+      // the arrow, from the panel's nearest edge to the subject
+      if (spot) {
+        const tx = Math.max(spot.x + 12, Math.min(spot.x + spot.w - 12, W / 2)), fromAbove = py + ph < spot.y;
+        const ty = fromAbove ? spot.y - 4 : spot.y + spot.h + 4, ay = fromAbove ? py + ph : py;
+        if (Math.abs(ty - ay) > 30) electricArrow(W / 2, ay, tx, ty, t);
+      }
+    }
     const introButton = { id: 'launch', label: 'LAUNCH', key: 'SPACE', color: '#4fc3f7', x: 0, y: 0, w: 190, h: 48,
                           press() { beginPlay(); }, release() {}, active: () => false, enabled: () => true };
     const mapButtons = [
@@ -3415,6 +3600,8 @@
     }
 
     function drawLevelIntro() {
+      if (guide.on) { drawGuide(); return; }
+      if (guide.ask) { drawGuideAsk(); return; }
       const L = game.level, a = clamp(game.stateTimer / 20, 0, 1);
       const k = clamp(H / 640, 0.6, 1) * (players.length > 1 && !online() ? 0.85 : 1), f = Math.max(0.72, k), px = size => `${Math.round(size * f)}px`;   // short screens, and the two-player card, pack tighter
       overlay(0.55 * a);
@@ -3429,7 +3616,7 @@
       ctx.fillText(L.hint, W / 2, H / 2 + 45 * k);
       ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.font = `${px(14)} monospace`;
       const best = game.levelIndex >= 0 ? levelStars[game.levelIndex] || 0 : 0;
-      ctx.fillText(`3 STARS UNDER ${formatTime(starTime(L, 3))}   ·   2 UNDER ${formatTime(L.time)}   ·   1 AFTER THAT${best ? `   ·   BEST ${best}` : ''}   ·   LIVES ${players.length > 1 ? players.map(p => `${p.name} ${p.lives}`).join('  ') : players[0].lives}`, W / 2, H / 2 + 80 * k);
+      ctx.fillText(`3 STARS UNDER ${formatTime(starTime(L, 3))}   ·   2 UNDER ${formatTime(L.time)}   ·   ${L.goal.type === 'race' ? 'AT 0:00 THE LEADER WINS' : '1 AFTER THAT'}${best ? `   ·   BEST ${best}` : ''}   ·   LIVES ${players.length > 1 ? players.map(p => `${p.name} ${p.lives}`).join('  ') : players[0].lives}`, W / 2, H / 2 + 80 * k);
       let y = H / 2 + 140 * k;
       const notes = (L.notes || []).slice();
       if (players.length > 1 && !online()) notes.push(...players.map(p => `${p.name}:  ${KEY_HELP[p.name]}`));   // who presses what
@@ -3450,6 +3637,13 @@
       if (touchUI) { roundRectPath(introBack.x, introBack.y, introBack.w, introBack.h, 6); ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1; ctx.stroke(); }
       ctx.fillStyle = touchUI ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.45)';
       ctx.fillText(backText, W / 2, y + 44);
+      if (L.battery && !online()) {   // the battery walkthrough, again
+        const gt = touchUI ? 'BATTERY GUIDE' : 'B  battery guide';
+        introGuide.w = ctx.measureText(gt).width + 24; introGuide.h = 26; introGuide.x = W / 2 - introGuide.w / 2; introGuide.y = y + 72 - 13;
+        if (touchUI) { roundRectPath(introGuide.x, introGuide.y, introGuide.w, introGuide.h, 6); ctx.fillStyle = 'rgba(79,195,247,0.12)'; ctx.fill(); ctx.strokeStyle = 'rgba(79,195,247,0.5)'; ctx.lineWidth = 1; ctx.stroke(); }
+        ctx.fillStyle = touchUI ? '#7dd3fc' : 'rgba(125,211,252,0.7)';
+        ctx.fillText(gt, W / 2, y + 72);
+      } else introGuide.w = 0;
       ctx.globalAlpha = 1;
     }
 
@@ -3572,7 +3766,7 @@
         ctx.fillStyle = 'rgba(255,255,255,0.75)';
         if (pads.seen) ctx.fillText('OR A CONTROLLER EACH: THE FIRST PAD FLIES P1, THE SECOND P2', cx, H - 92);
       } else {
-        ctx.fillText(touchUI ? 'JOYSTICK  push forward to thrust, sideways to turn     BOOSTER  hold the button     PINCH or + −  zoom'
+        ctx.fillText(touchUI ? 'JOYSTICK  push forward to thrust, sideways to turn (the yellow dot matches your orbit)     BOOSTER  hold     PINCH  zoom'
                    : pads.seen ? 'CONTROLLER  stick steers & thrusts     A / RT  thrust     B / LT  booster     X  nav AI     Y  recharge     LB / RB  zoom     START  launch'
                              : 'ARROWS / WASD  steer & thrust     SPACE  booster     SCROLL or + −  zoom     F  camera follow     M  music     X  abandon run', cx, H - 48);
       }
