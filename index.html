@@ -88,7 +88,7 @@
     const STAR_TIMES = {   // seconds for three stars, per system: the ace ghost's median time x 1.4 (dist/video/tools/bench.js, 2026-11-28), under 85% of the time
       "FIRST ORBIT": 35, "NEIGHBOURS": 80, "CLOSE QUARTERS": 135, "GRAND TOUR": 190, "THE BELT": 200, "SUN GRAZER": 175, "DEEP SPACE": 715,
       "CRIMSON": 200, "TWIN BELTS": 285, "AZURE GIANT": 345, "RETROGRADE": 180, "DRY RUN": 360, "BLACKOUT": 280, "GAUNTLET": 540, "HOMEWORLDS": 175,
-      "ARCHIPELAGO": 270, "SPRINT": 40, "NIGHTFALL": 155, "EXPANSE": 690, "SWARM": 280, "BONANZA": 310, "OMEGA": 765, "SABLE": 200, "TWO-STEP": 250,
+      "ARCHIPELAGO": 270, "SPRINT": 40, "NIGHTFALL": 155, "EXPANSE": 690, "SWARM": 280, "BONANZA": 310, "OMEGA": 1200, "SABLE": 200, "TWO-STEP": 250,
       "CINDERS": 285, "TRIPLE THREAT": 310, "KILN": 335, "QUARTET": 340, "WRONG WAY": 275, "RELAY": 370, "DARK LANTERN": 285, "HALF DOZEN": 360,
       "CROSSFIRE": 360, "PROSPECT ROW": 370, "SOLAR FORGE": 310, "SCRAMBLE": 345, "GHOST LIGHT": 315, "SIX PACK": 400, "LONG HAUL": 365,
       "VETERANS": 335, "EMPTY TANKS": 230, "GRAVEL": 425, "GIANT'S YARD": 385, "BLIND RACE": 310, "CAROUSEL": 290, "PILE-ON": 460, "ACE HIGH": 175,
@@ -339,7 +339,7 @@
         star: { name: 'Omega', radius: 36, color: '#fde047', mass: 1200000, luminosity: 0.9, heatRadius: 150 },
         brief: 'The last of the home sector. Strip it of 50 ore to open the way to the frontier.',
         hint: 'Everything at once: belts, a retrograde world, and a long haul. Good luck, pilot.',
-        goal: { type: 'ore', count: 50 }, time: 900,
+        goal: { type: 'ore', count: 50 }, time: 1410,
         planets: [
           { name: 'Terra', radius: 8, distance: 850, color: '#3b82f6', home: true, ore: 10, fuel: 10 },
           { name: 'Ember', radius: 5, distance: 320, color: '#a3a3a3', ore: 10, fuel: 4, startAngle: 2.5 },
@@ -374,7 +374,9 @@
     const KEYS_SOLO = { up: ['ArrowUp', 'w'], left: ['ArrowLeft', 'a'], right: ['ArrowRight', 'd'], boost: [' ', 'ShiftLeft', 'ShiftRight'], nav: ['n'], charge: ['r'] };
     const KEYS_P1 = { up: ['w'], left: ['a'], right: ['d'], boost: ['ShiftLeft', 'q'], nav: ['e'], charge: ['r'] };
     const KEYS_P2 = { up: ['ArrowUp'], left: ['ArrowLeft'], right: ['ArrowRight'], boost: ['ShiftRight', ' '], nav: ['/'], charge: ['.'] };
-    const KEY_HELP = { P1: 'W A D  +  LEFT SHIFT boost  ·  E nav AI  ·  R recharge', P2: 'ARROWS  +  RIGHT SHIFT or SPACE boost  ·  / nav AI  ·  . recharge' };
+    const KEY_HELP = { P1: 'W A D  +  LEFT SHIFT boost', P2: 'ARROWS  +  RIGHT SHIFT or SPACE boost' };
+    const BATTERY_HELP = { P1: 'E nav AI  ·  R recharge', P2: '/ nav AI  ·  . recharge' };   // only named where the battery is in play
+    const keyHelp = (name, battery) => battery ? `${KEY_HELP[name]}  ·  ${BATTERY_HELP[name]}` : KEY_HELP[name];
     function makePlayer(index) {
       return {
         index, name: 'YOU', color: '#4fc3f7', pal: P1_PALETTE, keys: KEYS_SOLO,
@@ -3631,10 +3633,11 @@
       ctx.fillText(`3 STARS UNDER ${formatTime(starTime(L, 3))}   ·   2 UNDER ${formatTime(L.time)}   ·   ${L.goal.type === 'race' ? 'AT 0:00 THE LEADER WINS' : '1 AFTER THAT'}${best ? `   ·   BEST ${best}` : ''}   ·   LIVES ${players.length > 1 ? players.map(p => `${p.name} ${p.lives}`).join('  ') : players[0].lives}`, W / 2, H / 2 + 80 * k);
       let y = H / 2 + 140 * k;
       const notes = (L.notes || []).slice();
-      if (players.length > 1 && !online()) notes.push(...players.map(p => `${p.name}:  ${KEY_HELP[p.name]}`));   // who presses what
+      if (players.length > 1 && !online()) notes.push(...players.map(p => `${p.name}:  ${keyHelp(p.name, L.battery)}`));   // who presses what
       if (online()) notes.push(`ONLINE  ·  YOU ARE ${localPlayer().name}  ·  ${isHost() ? 'THE OTHER PILOT IS' : 'THE HOST IS'} ${otherPlayers()[0].name}`);
       if (game.levelIndex === 0) notes.push(touchUI ? 'ZOOM  ·  pinch with two fingers, or the + and − buttons by the map' : 'ZOOM  ·  mouse wheel or touchpad scroll, the + and − keys, or the buttons by the map');
-      if (game.levelIndex === 0 && pads.seen) notes.push('CONTROLLER  ·  stick steers and thrusts, A thrust, B boost, X nav AI, Y recharge, bumpers zoom');
+      if (game.levelIndex === 0 && pads.seen) notes.push('CONTROLLER  ·  stick steers and thrusts, A thrust, B boost, bumpers zoom');
+      else if (L.battery && pads.seen) notes.push('CONTROLLER  ·  X nav AI, Y recharge');
       if (notes.length) {   // new mechanics introduced on this level
         ctx.fillStyle = '#facc15'; ctx.font = `${px(14)} monospace`;
         notes.forEach((line, i) => { ctx.fillStyle = line.startsWith('P1') ? '#4fc3f7' : line.startsWith('P2') ? '#fb923c' : '#facc15'; ctx.fillText(line, W / 2, H / 2 + 112 * k + i * 20 * f); });
@@ -3779,7 +3782,7 @@
         if (pads.seen) ctx.fillText('OR A CONTROLLER EACH: THE FIRST PAD FLIES P1, THE SECOND P2', cx, H - 92);
       } else {
         ctx.fillText(touchUI ? 'JOYSTICK  push forward to thrust, sideways to turn (the yellow dot matches your orbit)     BOOSTER  hold     PINCH  zoom'
-                   : pads.seen ? 'CONTROLLER  stick steers & thrusts     A / RT  thrust     B / LT  booster     X  nav AI     Y  recharge     LB / RB  zoom     START  launch'
+                   : pads.seen ? 'CONTROLLER  stick steers & thrusts     A / RT  thrust     B / LT  booster     LB / RB  zoom     START  launch'
                              : 'ARROWS / WASD  steer & thrust     SPACE  booster     SCROLL or + −  zoom     F  camera follow     M  music     X  abandon run', cx, H - 48);
       }
       ctx.fillText(`${LEVELS.length} STAR SYSTEMS   ·   SOUND ${OrbitalAudio.isMuted() ? 'OFF' : 'ON'}`, cx, H - 26);
